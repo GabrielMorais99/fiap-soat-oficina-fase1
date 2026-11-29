@@ -11,10 +11,10 @@ public static class RotasCadastros
     public static void MapCadastros(this RouteGroupBuilder admin)
     {
         MapCadastro<Cliente, ClienteEntrada, ClienteSaida>(admin, "clientes", "Clientes",
-            (entrada, _, _, _) => ValueTask.FromResult(new Cliente(entrada.Nome, entrada.Documento)),
-            (cliente, entrada, _) => cliente.Atualizar(entrada.Nome, entrada.Documento),
+            (entrada, _, _, _) => ValueTask.FromResult(new Cliente(entrada.Nome, entrada.Documento, entrada.Email)),
+            (cliente, entrada, _) => cliente.Atualizar(entrada.Nome, entrada.Documento, entrada.Email),
             cliente => cliente.Desativar(),
-            cliente => new(cliente.Id, cliente.Nome, cliente.Documento.Valor));
+            cliente => new(cliente.Id, cliente.Nome, cliente.Documento.Valor, cliente.Email?.Valor));
 
         MapCadastro<Veiculo, VeiculoEntrada, VeiculoSaida>(admin, "veiculos", "Veículos",
             async (entrada, db, relogio, ct) =>
@@ -103,8 +103,8 @@ public static class RotasCadastros
         new(x.Id, x.Nome, x.Tipo, x.Preco, x.Saldo, x.Reservado, x.Disponivel);
 }
 
-public sealed record ClienteEntrada(string Nome, string Documento);
-public sealed record ClienteSaida(Guid Id, string Nome, string Documento);
+public sealed record ClienteEntrada(string Nome, string Documento, string? Email = null);
+public sealed record ClienteSaida(Guid Id, string Nome, string Documento, string? Email);
 public sealed record VeiculoEntrada(Guid ClienteId, string Placa, string Marca, string Modelo, int Ano);
 public sealed record VeiculoSaida(Guid Id, Guid ClienteId, string Placa, string Marca, string Modelo, int Ano);
 public sealed record ServicoEntrada(string Nome, decimal Preco);

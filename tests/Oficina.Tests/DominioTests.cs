@@ -103,4 +103,52 @@ public sealed class DominioTests
     {
         Assert.Throws<EntradaInvalida>(() => new OrdemServico(Guid.NewGuid(), Guid.NewGuid(), [], "hash", Agora));
     }
+
+    [Theory]
+    [InlineData(StatusOrdem.EmExecucao, 1)]
+    [InlineData(StatusOrdem.AguardandoAprovacao, 2)]
+    [InlineData(StatusOrdem.EmDiagnostico, 3)]
+    [InlineData(StatusOrdem.Recebida, 4)]
+    public void Fila_prioriza_execucao_e_depois_aprovacao_diagnostico_e_recebida(StatusOrdem status, int prioridade)
+    {
+        Assert.Equal(prioridade, FilaDeAtendimento.Prioridade(status));
+        Assert.True(FilaDeAtendimento.EstaNaFila(status));
+    }
+
+    [Theory]
+    [InlineData(StatusOrdem.Finalizada)]
+    [InlineData(StatusOrdem.Entregue)]
+    public void Fila_exclui_finalizadas_e_entregues(StatusOrdem status)
+    {
+        Assert.Null(FilaDeAtendimento.Prioridade(status));
+        Assert.False(FilaDeAtendimento.EstaNaFila(status));
+    }
+
+    [Fact]
+    public void Email_normaliza_e_valida()
+    {
+        Assert.Equal("cliente@exemplo.com", new Email(" Cliente@Exemplo.COM ").Valor);
+        Assert.Null(Email.Opcional(" "));
+        Assert.Throws<EntradaInvalida>(() => new Email("sem-arroba"));
+        Assert.Throws<EntradaInvalida>(() => new Cliente("Ana", "52998224725", "ana@"));
+        Assert.Equal("ana@exemplo.com", new Cliente("Ana", "52998224725", "ana@exemplo.com").Email?.Valor);
+    }
+
+    [Fact]
+    public void Ordem_guarda_materiais_solicitados_e_reconhece_decisao_repetida()
+    {
+        var material = new MaterialSolicitado(Guid.NewGuid(), 2);
+        var servico = new ItemOrcamento(Guid.NewGuid(), TipoItem.Servico, "Alinhamento", 1, 120);
+        var ordem = new OrdemServico(Guid.NewGuid(), Guid.NewGuid(), [servico.ReferenciaId], "hash", Agora, [material]);
+        Assert.Equal([material], ordem.MateriaisSolicitados);
+        Assert.Equal(Agora, ordem.AtualizadaEm);
+
+        ordem.IniciarDiagnostico(Agora.AddMinutes(5));
+        ordem.EmitirOrcamento([servico], Agora.AddMinutes(10));
+        Assert.False(ordem.DecisaoJaRegistrada(1, true));
+        ordem.DecidirOrcamento(1, true, Agora.AddMinutes(15));
+        Assert.True(ordem.DecisaoJaRegistrada(1, true));
+        Assert.False(ordem.DecisaoJaRegistrada(1, false));
+        Assert.Equal(Agora.AddMinutes(15), ordem.AtualizadaEm);
+    }
 }

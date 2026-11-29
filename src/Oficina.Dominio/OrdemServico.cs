@@ -16,17 +16,36 @@ public sealed record Orcamento(int Revisao, DateTimeOffset EmitidoEm, ItemOrcame
 }
 
 public sealed record EventoOrdem(StatusOrdem Status, string Evento, DateTimeOffset Em);
+public sealed record MaterialSolicitado(Guid MaterialId, int Quantidade);
+
+/// <summary>Regras da fila de atendimento usada na listagem de ordens.</summary>
+public static class FilaDeAtendimento
+{
+    /// <summary>Menor valor aparece primeiro. Ordens fora da fila retornam null.</summary>
+    public static int? Prioridade(StatusOrdem status) => status switch
+    {
+        StatusOrdem.EmExecucao => 1,
+        StatusOrdem.AguardandoAprovacao => 2,
+        StatusOrdem.EmDiagnostico => 3,
+        StatusOrdem.Recebida => 4,
+        _ => null
+    };
+
+    public static bool EstaNaFila(StatusOrdem status) => Prioridade(status) is not null;
+}
 
 public sealed class OrdemServico
 {
     private OrdemServico() { }
 
-    public OrdemServico(Guid clienteId, Guid veiculoId, Guid[] servicos, string tokenHash, DateTimeOffset agora)
+    public OrdemServico(Guid clienteId, Guid veiculoId, Guid[] servicos, string tokenHash, DateTimeOffset agora,
+        MaterialSolicitado[]? materiais = null)
     {
         if (servicos.Length == 0) throw new EntradaInvalida("Informe pelo menos um serviço solicitado.");
         ClienteId = clienteId;
         VeiculoId = veiculoId;
         ServicosSolicitados = servicos;
+        MateriaisSolicitados = materiais ?? [];
         TokenHash = tokenHash;
         CriadaEm = agora;
         Transicionar(StatusOrdem.Recebida, "OrdemRecebida", agora);
@@ -36,6 +55,7 @@ public sealed class OrdemServico
     public Guid ClienteId { get; private set; }
     public Guid VeiculoId { get; private set; }
     public Guid[] ServicosSolicitados { get; private set; } = [];
+    public MaterialSolicitado[] MateriaisSolicitados { get; private set; } = [];
     public string TokenHash { get; private set; } = "";
     public Guid Versao { get; private set; } = Guid.NewGuid();
     public StatusOrdem Status { get; private set; }
@@ -44,6 +64,15 @@ public sealed class OrdemServico
     public DateTimeOffset? FimExecucaoEm { get; private set; }
     public Orcamento[] Orcamentos { get; private set; } = [];
     public EventoOrdem[] Historico { get; private set; } = [];
+    public DateTimeOffset AtualizadaEm => Historico.Length == 0 ? CriadaEm : Historico[^1].Em;
+
+    /// <summary>
+    /// Verdadeiro quando a revisão informada já recebeu exatamente essa decisão.
+    /// Permite que notificações externas repetidas sejam tratadas sem erro.
+    /// </summary>
+    public bool DecisaoJaRegistrada(int revisao, bool aprovar) =>
+        Orcamentos.Any(o => o.Revisao == revisao &&
+            o.Situacao == (aprovar ? SituacaoOrcamento.Aprovado : SituacaoOrcamento.Rejeitado));
 
     public void IniciarDiagnostico(DateTimeOffset agora)
     {

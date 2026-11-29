@@ -17,6 +17,7 @@ public sealed class ApiFixture : IAsyncLifetime
     private string conexaoAdmin = "";
     public WebApplicationFactory<Program> Api { get; private set; } = null!;
     public string Senha { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+    public string SegredoWebhook { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
     public Task InitializeAsync()
     {
@@ -29,7 +30,8 @@ public sealed class ApiFixture : IAsyncLifetime
                 ["ConnectionStrings:Oficina"] = conexao,
                 ["Admin:Usuario"] = "admin",
                 ["Admin:Senha"] = Senha,
-                ["Jwt:Chave"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
+                ["Jwt:Chave"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+                ["Webhook:Segredo"] = SegredoWebhook
             })));
         return Task.CompletedTask;
     }
@@ -155,6 +157,76 @@ public sealed class ApiTests(ApiFixture fixture) : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"/api/admin/clientes/{id}")).StatusCode);
     }
 
+    [Fact]
+    public async Task Abre_os_criando_cliente_e_veiculo_com_pecas_e_lista_a_fila_por_prioridade()
+    {
+        using var admin = await Autenticar();
+        var servico = await Ler(await admin.PostAsJsonAsync("/api/admin/servicos", new { nome = "Alinhamento", preco = 120 }));
+        var servicoId = servico.GetProperty("id").GetGuid();
+        var material = await CriarMaterial(admin, 10);
+
+        var aberta = await Ler(await admin.PostAsJsonAsync("/api/admin/ordens", new
+        {
+            cliente = new { documento = "111.444.777-35", nome = "Cliente novo", email = "cliente@exemplo.com" },
+            veiculo = new { placa = "CCC1D23", marca = "VW", modelo = "Gol", ano = 2020 },
+            servicos = new[] { servicoId },
+            materiais = new[] { new { materialId = material, quantidade = 2 } }
+        }));
+        var recebida = aberta.GetProperty("ordem").GetProperty("id").GetGuid();
+        Assert.Equal(2, aberta.GetProperty("ordem").GetProperty("materiaisSolicitados")[0].GetProperty("quantidade").GetInt32());
+
+        var status = await Ler(await admin.GetAsync($"/api/admin/ordens/{recebida}/status"));
+        Assert.Equal("Recebida", status.GetProperty("status").GetString());
+
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("/api/admin/ordens", new
+        {
+            cliente = new { documento = "52998224725", nome = "Outro" },
+            veiculo = new { placa = "CCC1D23" },
+            servicos = new[] { servicoId }
+        })).StatusCode);
+
+        var reutilizada = await Abrir(admin, servicoId, "11144477735", "CCC1D23");
+        await Ler(await admin.PostAsync($"/api/admin/ordens/{reutilizada.Id}/diagnostico", null));
+        var orcada = await Ler(await admin.PostAsJsonAsync($"/api/admin/ordens/{reutilizada.Id}/orcamentos", new { }));
+        Assert.Equal(120, orcada.GetProperty("orcamentos")[0].GetProperty("total").GetDecimal());
+
+        var fila = (await Ler(await admin.GetAsync("/api/admin/ordens?tamanho=100"))).EnumerateArray()
+            .Select(x => (Id: x.GetProperty("id").GetGuid(), Status: x.GetProperty("status").GetString())).ToList();
+        Assert.True(fila.FindIndex(x => x.Id == reutilizada.Id) < fila.FindIndex(x => x.Id == recebida));
+        Assert.DoesNotContain(fila, x => x.Status is "Finalizada" or "Entregue");
+    }
+
+    [Fact]
+    public async Task Webhook_aprova_orcamento_com_assinatura_valida_e_aceita_reenvio()
+    {
+        using var admin = await Autenticar();
+        using var externo = fixture.Api.CreateClient();
+        var servico = await Cadastrar(admin, "39053344705", "DDD1234");
+        var ordem = await Abrir(admin, servico, "39053344705", "DDD1234");
+        await Ler(await admin.PostAsync($"/api/admin/ordens/{ordem.Id}/diagnostico", null));
+        await Ler(await admin.PostAsJsonAsync($"/api/admin/ordens/{ordem.Id}/orcamentos", new { }));
+
+        var corpo = JsonSerializer.Serialize(new { ordemId = ordem.Id, revisao = 1, aprovado = true, origem = "app" });
+        Assert.Equal(HttpStatusCode.Unauthorized, (await externo.SendAsync(Webhook(corpo, new string('0', 64)))).StatusCode);
+
+        var assinatura = Convert.ToHexString(HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(fixture.SegredoWebhook),
+            System.Text.Encoding.UTF8.GetBytes(corpo)));
+        var aprovada = await Ler(await externo.SendAsync(Webhook(corpo, assinatura)));
+        Assert.Equal("EmExecucao", aprovada.GetProperty("status").GetString());
+        var reenvio = await Ler(await externo.SendAsync(Webhook(corpo, assinatura)));
+        Assert.Equal("EmExecucao", reenvio.GetProperty("status").GetString());
+    }
+
+    private static HttpRequestMessage Webhook(string corpo, string assinatura)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/webhooks/orcamentos")
+        {
+            Content = new StringContent(corpo, System.Text.Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add("X-Assinatura", assinatura);
+        return request;
+    }
+
     private async Task<HttpClient> Autenticar()
     {
         var http = fixture.Api.CreateClient();
@@ -185,7 +257,12 @@ public sealed class ApiTests(ApiFixture fixture) : IClassFixture<ApiFixture>
 
     private static async Task<(Guid Id, string Codigo)> Abrir(HttpClient admin, Guid servico, string documento, string placa)
     {
-        var resultado = await Ler(await admin.PostAsJsonAsync("/api/admin/ordens", new { documento, placa, servicos = new[] { servico } }));
+        var resultado = await Ler(await admin.PostAsJsonAsync("/api/admin/ordens", new
+        {
+            cliente = new { documento },
+            veiculo = new { placa },
+            servicos = new[] { servico }
+        }));
         return (resultado.GetProperty("ordem").GetProperty("id").GetGuid(), resultado.GetProperty("codigoAcompanhamento").GetString()!);
     }
 

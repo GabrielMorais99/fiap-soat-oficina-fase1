@@ -74,18 +74,36 @@ public abstract class Cadastro
     public virtual void Desativar() => Ativo = false;
 }
 
+public sealed record Email
+{
+    public string Valor { get; }
+
+    public Email(string? valor)
+    {
+        var texto = (valor ?? "").Trim().ToLowerInvariant();
+        if (texto.Length > 254 || !Regex.IsMatch(texto, @"\A[^@\s]+@[^@\s]+\.[^@\s]+\z"))
+            throw new EntradaInvalida("E-mail inválido.");
+        Valor = texto;
+    }
+
+    public static Email? Opcional(string? valor) => string.IsNullOrWhiteSpace(valor) ? null : new Email(valor);
+}
+
 public sealed class Cliente : Cadastro
 {
     private Cliente() { }
-    public Cliente(string? nome, string? documento) => Atualizar(nome, documento);
+    public Cliente(string? nome, string? documento, string? email = null) => Atualizar(nome, documento, email);
     public string Nome { get; private set; } = "";
     public Documento Documento { get; private set; } = null!;
+    public Email? Email { get; private set; }
 
-    public void Atualizar(string? nome, string? documento)
+    public void Atualizar(string? nome, string? documento, string? email = null)
     {
         var novoDocumento = new Documento(documento);
+        var novoEmail = Email.Opcional(email);
         Nome = Validacao.Texto(nome, 120, "o nome");
         Documento = novoDocumento;
+        Email = novoEmail;
     }
 }
 
