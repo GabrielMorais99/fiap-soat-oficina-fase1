@@ -17,12 +17,26 @@ using Oficina.Infraestrutura;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<ConfiguracaoJwt>();
+builder.Services.AddSingleton<SegredoWebhook>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<Ordens>();
 builder.Services.AddDbContext<OficinaDb>(options => options.UseNpgsql(
     builder.Configuration.GetConnectionString("Oficina") ??
     throw new InvalidOperationException("Configure ConnectionStrings__Oficina.")));
 builder.Services.AddScoped<IDadosOrdens>(sp => sp.GetRequiredService<OficinaDb>());
+if (builder.Configuration["Smtp:Host"] is { Length: > 0 } smtpHost)
+{
+    builder.Services.AddSingleton(new ConfiguracaoSmtp(smtpHost,
+        builder.Configuration.GetValue("Smtp:Porta", 25),
+        builder.Configuration["Smtp:Remetente"] ?? "oficina@localhost",
+        builder.Configuration["Smtp:Usuario"], builder.Configuration["Smtp:Senha"],
+        builder.Configuration.GetValue("Smtp:Ssl", false)));
+    builder.Services.AddSingleton<INotificadorStatus, NotificadorEmail>();
+}
+else
+{
+    builder.Services.AddSingleton<INotificadorStatus, NotificadorSomenteLog>();
+}
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
 
@@ -63,6 +77,7 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 _ = app.Services.GetRequiredService<ConfiguracaoJwt>();
+_ = app.Services.GetRequiredService<SegredoWebhook>();
 
 app.Use(async (context, next) =>
 {
@@ -107,6 +122,7 @@ var admin = app.MapGroup("/api/admin").RequireAuthorization("Administracao");
 admin.MapCadastros();
 admin.MapOrdens();
 app.MapAcompanhamento();
+app.MapWebhooks();
 
 await using (var scope = app.Services.CreateAsyncScope())
     await scope.ServiceProvider.GetRequiredService<OficinaDb>().Database.EnsureCreatedAsync();

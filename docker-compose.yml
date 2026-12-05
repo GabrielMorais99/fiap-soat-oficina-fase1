@@ -23,11 +23,22 @@ services:
       Admin__Usuario: ${OFICINA_ADMIN_USUARIO:-admin}
       Admin__Senha: ${OFICINA_ADMIN_SENHA:?preencha OFICINA_ADMIN_SENHA no .env}
       Jwt__Chave: ${OFICINA_JWT_CHAVE:?preencha OFICINA_JWT_CHAVE no .env}
+      Webhook__Segredo: ${OFICINA_WEBHOOK_SEGREDO:?preencha OFICINA_WEBHOOK_SEGREDO no .env}
+      Smtp__Host: mailpit
+      Smtp__Porta: 1025
+      Smtp__Remetente: oficina@oficina.local
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
       db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:8025:8025"
 
 volumes:
   oficina_db:

@@ -20,6 +20,8 @@ public sealed class OficinaDb(DbContextOptions<OficinaDb> options) : DbContext(o
             e.Property(x => x.Nome).HasMaxLength(120);
             e.Property(x => x.Documento).HasConversion(x => x.Valor, x => new Documento(x)).HasMaxLength(14);
             e.HasIndex(x => x.Documento).IsUnique();
+            e.Property(x => x.Email).HasConversion(x => x == null ? null : x.Valor, x => Email.Opcional(x))
+                .HasMaxLength(254);
         });
         m.Entity<Veiculo>(e =>
         {
@@ -50,6 +52,10 @@ public sealed class OficinaDb(DbContextOptions<OficinaDb> options) : DbContext(o
                 .HasColumnType("jsonb");
             e.Property(x => x.Historico).HasConversion(x => Serializar(x), x => Desserializar<EventoOrdem[]>(x))
                 .HasColumnType("jsonb");
+            e.Property(x => x.MateriaisSolicitados)
+                .HasConversion(x => Serializar(x), x => Desserializar<MaterialSolicitado[]>(x))
+                .HasColumnType("jsonb");
+            e.Ignore(x => x.AtualizadaEm);
             e.HasIndex(x => new { x.Status, x.CriadaEm });
             e.HasIndex(x => x.CriadaEm);
             e.HasOne<Cliente>().WithMany().HasForeignKey(x => x.ClienteId).OnDelete(DeleteBehavior.Restrict);
@@ -59,6 +65,9 @@ public sealed class OficinaDb(DbContextOptions<OficinaDb> options) : DbContext(o
 
     public Task<Cliente?> BuscarCliente(Documento documento, CancellationToken ct) =>
         Clientes.SingleOrDefaultAsync(x => x.Ativo && x.Documento == documento, ct);
+
+    public Task<Cliente?> BuscarClientePorId(Guid id, CancellationToken ct) =>
+        Clientes.SingleOrDefaultAsync(x => x.Id == id, ct);
 
     public Task<Veiculo?> BuscarVeiculo(Placa placa, CancellationToken ct) =>
         Veiculos.SingleOrDefaultAsync(x => x.Ativo && x.Placa == placa, ct);
@@ -72,6 +81,30 @@ public sealed class OficinaDb(DbContextOptions<OficinaDb> options) : DbContext(o
     public Task<OrdemServico?> BuscarOrdem(Guid id, CancellationToken ct) =>
         Ordens.SingleOrDefaultAsync(x => x.Id == id, ct);
 
+    /// <summary>
+    /// Mesma prioridade de <see cref="FilaDeAtendimento.Prioridade"/>, escrita como expressão
+    /// para o PostgreSQL ordenar e paginar no banco.
+    /// </summary>
+    public Task<OrdemResumo[]> ListarFila(StatusOrdem? status, int pagina, int tamanho, CancellationToken ct)
+    {
+        var consulta = Ordens.AsNoTracking();
+        consulta = status is { } filtro
+            ? consulta.Where(x => x.Status == filtro)
+            : consulta.Where(x => x.Status != StatusOrdem.Finalizada && x.Status != StatusOrdem.Entregue);
+
+        return consulta
+            .OrderBy(x => x.Status == StatusOrdem.EmExecucao ? 1
+                : x.Status == StatusOrdem.AguardandoAprovacao ? 2
+                : x.Status == StatusOrdem.EmDiagnostico ? 3
+                : x.Status == StatusOrdem.Recebida ? 4 : 5)
+            .ThenBy(x => x.CriadaEm).ThenBy(x => x.Id)
+            .Skip((pagina - 1) * tamanho).Take(tamanho)
+            .Select(x => new OrdemResumo(x.Id, x.ClienteId, x.VeiculoId, x.Status, x.CriadaEm))
+            .ToArrayAsync(ct);
+    }
+
+    public void Adicionar(Cliente cliente) => Clientes.Add(cliente);
+    public void Adicionar(Veiculo veiculo) => Veiculos.Add(veiculo);
     public void Adicionar(OrdemServico ordem) => Ordens.Add(ordem);
     public async Task Salvar(CancellationToken ct) => await SaveChangesAsync(ct);
 

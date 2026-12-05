@@ -18,19 +18,16 @@ public static class RotasOrdens
         {
             var criada = await ordens.Abrir(entrada, ct);
             return TypedResults.Created($"/api/admin/ordens/{criada.Ordem.Id}", criada);
-        }).WithSummary("Receber veículo e abrir uma ordem de serviço");
+        }).WithSummary("Abrir OS com dados do cliente, veículo, serviços e peças")
+          .WithDescription("Cliente e veículo são criados se ainda não existirem. Retorna o ID único da OS e o código de acompanhamento.");
 
-        rotas.MapGet("", async (OficinaDb db, CancellationToken ct, StatusOrdem? status = null,
-            int pagina = 1, int tamanho = 20) =>
-        {
-            if (pagina is < 1 or > 10_000 || tamanho is < 1 or > 100)
-                throw new EntradaInvalida("Informe página de 1 a 10000 e tamanho de 1 a 100.");
-            var query = db.Ordens.AsNoTracking();
-            if (status is { } filtro) query = query.Where(x => x.Status == filtro);
-            return await query.OrderByDescending(x => x.CriadaEm).ThenBy(x => x.Id)
-                .Skip((pagina - 1) * tamanho).Take(tamanho)
-                .Select(x => new { x.Id, x.ClienteId, x.VeiculoId, x.Status, x.CriadaEm }).ToArrayAsync(ct);
-        });
+        rotas.MapGet("", (Ordens ordens, CancellationToken ct, StatusOrdem? status = null, int pagina = 1, int tamanho = 20) =>
+            ordens.Listar(status, pagina, tamanho, ct))
+            .WithSummary("Fila de ordens de serviço")
+            .WithDescription("Ordena por Em Execução > Aguardando Aprovação > Em Diagnóstico > Recebida e, depois, das mais antigas para as mais novas. Finalizadas e entregues não aparecem, a menos que sejam pedidas no filtro de status.");
+
+        rotas.MapGet("/{id:guid}/status", (Guid id, Ordens ordens, CancellationToken ct) => ordens.ConsultarStatus(id, ct))
+            .WithSummary("Consultar o status atual da OS");
 
         rotas.MapGet("/{id:guid}", (Guid id, Ordens ordens, CancellationToken ct) => ordens.Detalhar(id, ct));
         rotas.MapPost("/{id:guid}/diagnostico", (Guid id, Ordens ordens, CancellationToken ct) => ordens.Diagnosticar(id, ct));

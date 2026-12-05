@@ -7,9 +7,9 @@ O projeto organiza o atendimento de uma oficina mecânica. A oficina recebe o ve
 Pré-requisito: Docker com Compose. Para rodar os testes na máquina, instale também o SDK do .NET 10.
 
 1. Copie `.env.example` para `.env`.
-2. Preencha `POSTGRES_PASSWORD`, `OFICINA_ADMIN_SENHA` (mínimo de 12 caracteres) e `OFICINA_JWT_CHAVE` (mínimo de 32 bytes). Use valores diferentes e aleatórios. Prefira valores hexadecimais para evitar caracteres de escape no Compose e na string de conexão.
+2. Preencha `POSTGRES_PASSWORD`, `OFICINA_ADMIN_SENHA` (mínimo de 12 caracteres), `OFICINA_JWT_CHAVE` e `OFICINA_WEBHOOK_SEGREDO` (mínimo de 32 bytes cada). Use valores diferentes e aleatórios. Prefira valores hexadecimais para evitar caracteres de escape no Compose e na string de conexão.
 3. Execute `docker compose up --build -d`.
-4. Abra [Swagger](http://localhost:8080/swagger/index.html). A saúde da API e do banco pode ser verificada em [health](http://localhost:8080/health).
+4. Abra [Swagger](http://localhost:8080/swagger/index.html). Os e-mails de mudança de status chegam no [Mailpit](http://localhost:8025). A saúde da API e do banco pode ser verificada em [health](http://localhost:8080/health).
 
 O banco sobe com um volume local. A API cria o esquema na primeira execução com `EnsureCreated`. Esse é o bootstrap do MVP para um banco dedicado. Para evoluir um esquema que já contém dados, a próxima versão deve introduzir migrations.
 
@@ -19,22 +19,26 @@ Faça um `POST /api/auth/token` com `usuario` igual a `OFICINA_ADMIN_USUARIO` e 
 
 | Passo | Rota | Exemplo |
 |---|---|---|
-| Criar cliente | `POST /api/admin/clientes` | `{"nome":"Cliente demonstração","documento":"12ABC34501DE35"}` |
-| Criar veículo | `POST /api/admin/veiculos` | `{"clienteId":"<uuid>","placa":"ABC1D23","marca":"Fiat","modelo":"Uno","ano":2015}` |
 | Criar serviço | `POST /api/admin/servicos` | `{"nome":"Troca de óleo","preco":80}` |
 | Criar material | `POST /api/admin/materiais` | `{"nome":"Filtro de óleo","tipo":"Peca","preco":40}`. Para óleo, use `Insumo`. |
 | Dar entrada de estoque | `POST /api/admin/materiais/{id}/ajustes-estoque` | `{"quantidade":5}` |
-| Abrir a ordem | `POST /api/admin/ordens` | `{"documento":"12ABC34501DE35","placa":"ABC1D23","servicos":["<uuid>"]}`. Guarde o ID e o código retornados. |
+| Abrir a ordem | `POST /api/admin/ordens` | `{"cliente":{"documento":"12ABC34501DE35","nome":"Cliente demonstração","email":"cliente@exemplo.com"},"veiculo":{"placa":"ABC1D23","marca":"Fiat","modelo":"Uno","ano":2015},"servicos":["<uuid>"],"materiais":[{"materialId":"<uuid>","quantidade":1}]}`. Cliente e veículo são criados se não existirem. Guarde o ID e o código retornados. |
+| Consultar status | `GET /api/admin/ordens/{id}/status` | Retorna o status atual e a data da última mudança. |
 | Iniciar diagnóstico | `POST /api/admin/ordens/{id}/diagnostico` | Sem corpo. |
-| Disponibilizar orçamento | `POST /api/admin/ordens/{id}/orcamentos` | `{"materiais":[{"materialId":"<uuid>","quantidade":1}]}`. O orçamento usa os serviços solicitados se o campo `servicos` for omitido. |
+| Disponibilizar orçamento | `POST /api/admin/ordens/{id}/orcamentos` | `{}` usa os serviços e peças informados na abertura. Envie `servicos` e `materiais` para substituí-los. |
 | Acompanhar | `GET /api/acompanhar/{id}` | Envie o código no cabeçalho `X-Codigo-Acompanhamento`. |
 | Decidir orçamento | `POST /api/acompanhar/{id}/decisao` | Mesmo cabeçalho e `{"revisao":1,"aprovar":true}`. Com `false`, volta para diagnóstico. |
+| Decisão por sistema externo | `POST /api/webhooks/orcamentos` | `{"ordemId":"<uuid>","revisao":1,"aprovado":true,"origem":"app"}` com o cabeçalho `X-Assinatura` igual ao HMAC-SHA256 do corpo em hexadecimal, usando `OFICINA_WEBHOOK_SEGREDO`. Reenvios da mesma decisão são aceitos. |
 | Finalizar | `POST /api/admin/ordens/{id}/finalizacao` | Efetiva a baixa do material. |
 | Entregar | `POST /api/admin/ordens/{id}/entrega` | Sem corpo. |
 
 O código de acompanhamento é devolvido ao abrir a OS. A oficina deve encaminhá-lo ao cliente junto com o caminho da consulta. O orçamento fica disponível nessa consulta quando emitido. O cliente usa seu código no cabeçalho da requisição. A API guarda apenas o hash do código.
 
-A administração pode filtrar ordens por status e consultar `GET /api/admin/indicadores/tempo-medio-execucao`. O indicador mede os minutos entre aprovação e finalização das OS concluídas, incluindo as já entregues. É a duração da execução do conjunto de serviços da OS. O MVP não registra cronômetro individual por item.
+`GET /api/admin/ordens` devolve a fila de atendimento: Em Execução, Aguardando Aprovação, Em Diagnóstico e Recebida, nessa ordem, e as mais antigas primeiro dentro de cada status. Finalizadas e entregues saem da fila sem serem apagadas e continuam acessíveis com `?status=Finalizada` ou `?status=Entregue`.
+
+Cada mudança de status envia um e-mail ao cliente quando ele tem e-mail cadastrado. Sem `Smtp__Host`, a API só registra o aviso no log. Uma falha no envio não desfaz a mudança de status.
+
+A administração pode consultar `GET /api/admin/indicadores/tempo-medio-execucao`. O indicador mede os minutos entre aprovação e finalização das OS concluídas, incluindo as já entregues. É a duração da execução do conjunto de serviços da OS. O MVP não registra cronômetro individual por item.
 
 ## Arquitetura
 
