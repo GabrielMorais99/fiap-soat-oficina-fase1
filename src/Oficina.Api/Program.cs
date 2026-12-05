@@ -76,6 +76,15 @@ builder.Services.AddSwaggerGen(options =>
 });
 
 var app = builder.Build();
+
+// "dotnet Oficina.Api.dll --migrar" aplica as migrations e encerra. No Kubernetes isso roda num Job
+// antes do Deployment, para que várias réplicas não tentem migrar o banco ao mesmo tempo.
+if (args.Contains("--migrar"))
+{
+    await AplicarMigrations(app);
+    return;
+}
+
 _ = app.Services.GetRequiredService<ConfiguracaoJwt>();
 _ = app.Services.GetRequiredService<SegredoWebhook>();
 
@@ -124,9 +133,16 @@ admin.MapOrdens();
 app.MapAcompanhamento();
 app.MapWebhooks();
 
-await using (var scope = app.Services.CreateAsyncScope())
-    await scope.ServiceProvider.GetRequiredService<OficinaDb>().Database.EnsureCreatedAsync();
+if (app.Configuration.GetValue("Banco:AplicarMigrations", true))
+    await AplicarMigrations(app);
 await app.RunAsync();
+
+static async Task AplicarMigrations(WebApplication app)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<OficinaDb>().Database.MigrateAsync();
+    app.Logger.LogInformation("Migrations aplicadas");
+}
 
 public partial class Program;
 
