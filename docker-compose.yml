@@ -1,6 +1,9 @@
+# Ambiente de desenvolvimento local: API + PostgreSQL + Mailpit (caixa de e-mail falsa).
+# Uso: copie .env.example para .env, preencha os segredos e rode `docker compose up --build -d`.
 services:
   db:
     image: postgres:18
+    restart: unless-stopped
     environment:
       POSTGRES_DB: oficina
       POSTGRES_USER: oficina
@@ -15,8 +18,19 @@ services:
       timeout: 3s
       retries: 15
 
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+
   api:
-    build: .
+    build:
+      context: .
+      args:
+        VERSAO: local
+    image: oficina-api:local
+    restart: unless-stopped
     environment:
       ASPNETCORE_HTTP_PORTS: 8080
       ConnectionStrings__Oficina: "Host=db;Database=oficina;Username=oficina;Password=${POSTGRES_PASSWORD}"
@@ -34,11 +48,6 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
-
-  mailpit:
-    image: axllent/mailpit:v1.27
-    ports:
-      - "127.0.0.1:8025:8025"
 
 volumes:
   oficina_db:

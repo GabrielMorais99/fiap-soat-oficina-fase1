@@ -119,9 +119,10 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
-app.MapGet("/health", async (OficinaDb db, CancellationToken ct) =>
-    await db.Database.CanConnectAsync(ct) ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503))
-    .WithTags("Saúde");
+// /health/live: o processo responde (liveness). /health e /health/ready: também alcança o banco (readiness).
+app.MapGet("/health/live", () => Results.Ok(new { status = "ok" })).WithTags("Saúde");
+app.MapGet("/health/ready", VerificarBanco).WithTags("Saúde");
+app.MapGet("/health", VerificarBanco).WithTags("Saúde");
 app.MapPost("/api/auth/token", (Login entrada, ConfiguracaoJwt auth, TimeProvider relogio) =>
     auth.Autenticar(entrada, relogio) is { } token ? Results.Ok(token) : Results.Unauthorized())
     .RequireRateLimiting("login").WithTags("Autenticação")
@@ -136,6 +137,9 @@ app.MapWebhooks();
 if (app.Configuration.GetValue("Banco:AplicarMigrations", true))
     await AplicarMigrations(app);
 await app.RunAsync();
+
+static async Task<IResult> VerificarBanco(OficinaDb db, CancellationToken ct) =>
+    await db.Database.CanConnectAsync(ct) ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503);
 
 static async Task AplicarMigrations(WebApplication app)
 {
