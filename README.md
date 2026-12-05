@@ -9,7 +9,7 @@ Pré-requisito: Docker com Compose. Para rodar os testes na máquina, instale ta
 1. Copie `.env.example` para `.env`.
 2. Preencha `POSTGRES_PASSWORD`, `OFICINA_ADMIN_SENHA` (mínimo de 12 caracteres), `OFICINA_JWT_CHAVE` e `OFICINA_WEBHOOK_SEGREDO` (mínimo de 32 bytes cada). Use valores diferentes e aleatórios. Prefira valores hexadecimais para evitar caracteres de escape no Compose e na string de conexão.
 3. Execute `docker compose up --build -d`.
-4. Abra [Swagger](http://localhost:8080/swagger/index.html). Os e-mails de mudança de status chegam no [Mailpit](http://localhost:8025). A saúde da API e do banco pode ser verificada em [health](http://localhost:8080/health).
+4. Abra [Swagger](http://localhost:8080/swagger/index.html). Os e-mails de mudança de status chegam no [Mailpit](http://localhost:8025). A saúde pode ser verificada em [/health/live](http://localhost:8080/health/live) (processo no ar) e [/health/ready](http://localhost:8080/health/ready) (processo e banco). O Kubernetes usa as duas como liveness e readiness probes.
 
 O banco sobe com um volume local. O esquema é versionado com migrations do EF Core em `src/Oficina.Infraestrutura/Migrations`. Por padrão a API aplica as migrations pendentes ao iniciar (`Banco__AplicarMigrations=true`). No Kubernetes essa opção fica desligada e um Job roda `dotnet Oficina.Api.dll --migrar` antes do deploy.
 
