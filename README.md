@@ -11,7 +11,14 @@ Pré-requisito: Docker com Compose. Para rodar os testes na máquina, instale ta
 3. Execute `docker compose up --build -d`.
 4. Abra [Swagger](http://localhost:8080/swagger/index.html). Os e-mails de mudança de status chegam no [Mailpit](http://localhost:8025). A saúde da API e do banco pode ser verificada em [health](http://localhost:8080/health).
 
-O banco sobe com um volume local. A API cria o esquema na primeira execução com `EnsureCreated`. Esse é o bootstrap do MVP para um banco dedicado. Para evoluir um esquema que já contém dados, a próxima versão deve introduzir migrations.
+O banco sobe com um volume local. O esquema é versionado com migrations do EF Core em `src/Oficina.Infraestrutura/Migrations`. Por padrão a API aplica as migrations pendentes ao iniciar (`Banco__AplicarMigrations=true`). No Kubernetes essa opção fica desligada e um Job roda `dotnet Oficina.Api.dll --migrar` antes do deploy.
+
+Para criar uma migration depois de mudar o modelo:
+
+```powershell
+dotnet tool install --global dotnet-ef --version 10.0.8
+dotnet ef migrations add NomeDaMudanca --project src/Oficina.Infraestrutura --output-dir Migrations
+```
 
 ### Autenticar e testar o fluxo
 
