@@ -1,0 +1,12 @@
+# Configuração sem dados sensíveis. Senhas e chaves ficam no Secret oficina-segredos.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oficina-config
+data:
+  ASPNETCORE_HTTP_PORTS: "8080"
+  Admin__Usuario: admin
+  Banco__AplicarMigrations: "false"
+  Smtp__Host: mailpit
+  Smtp__Porta: "1025"
+  Smtp__Remetente: oficina@oficina.local
