@@ -47,6 +47,37 @@ Cada mudança de status envia um e-mail ao cliente quando ele tem e-mail cadastr
 
 A administração pode consultar `GET /api/admin/indicadores/tempo-medio-execucao`. O indicador mede os minutos entre aprovação e finalização das OS concluídas, incluindo as já entregues. É a duração da execução do conjunto de serviços da OS. O MVP não registra cronômetro individual por item.
 
+## Kubernetes
+
+Os manifestos ficam em `k8s/` e são aplicados com Kustomize:
+
+| Arquivo | Recurso |
+|---|---|
+| `namespace.yaml` | Namespace `oficina` |
+| `configmap.yaml` | Configuração sem segredos (SMTP, porta, migrations desligadas na API) |
+| `secret.example.yaml` | Modelo do Secret `oficina-segredos` (senha do banco, JWT, webhook). O real é criado pelo Terraform |
+| `deployment.yaml` | API com 2 réplicas, initContainer de migrations, probes `/health/ready` e `/health/live`, requests e limits |
+| `service.yaml` | NodePort 30080 |
+| `hpa.yaml` | HorizontalPodAutoscaler de 2 a 8 réplicas, alvo de 60% de CPU e 75% de memória |
+| `mailpit.yaml` | Caixa de e-mail falsa para os avisos de status |
+| `banco/postgres.yaml` | PostgreSQL em StatefulSet com volume persistente (aplicado pelo Terraform) |
+
+Com o cluster e o banco criados pelo Terraform, o deploy da aplicação é:
+
+```powershell
+kubectl apply -k k8s/
+kubectl -n oficina get pods,hpa
+```
+
+A API responde em http://localhost:30080/swagger. Para ver os e-mails: `kubectl -n oficina port-forward svc/mailpit 8025:8025`.
+
+Para gerar carga e ver o HPA escalar:
+
+```powershell
+kubectl -n oficina run carga --image=williamyeh/hey --restart=Never -- -z 90s -c 50 http://oficina-api/health/ready
+kubectl -n oficina get hpa oficina-api -w
+```
+
 ## Arquitetura
 
 Um processo ASP.NET Core, um banco e quatro projetos. A API expõe as rotas. A camada de Aplicação coordena as ações da OS. O Domínio define as regras de estado, orçamento, documento, placa e estoque. A Infraestrutura mapeia os dados e implementa a persistência com EF Core e Npgsql. Os CRUDs simples usam o contexto na API e mantêm as validações nas entidades.
