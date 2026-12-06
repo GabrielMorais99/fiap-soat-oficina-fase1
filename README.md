@@ -77,6 +77,19 @@ kubectl -n oficina run carga --image=williamyeh/hey --restart=Never -- -z 90s -c
 kubectl -n oficina get hpa oficina-api -w
 ```
 
+## CI/CD
+
+Dois workflows do GitHub Actions:
+
+| Workflow | Quando roda | O que faz |
+|---|---|---|
+| `validacao.yml` | Pull requests e push na `main` | Testes com PostgreSQL, cobertura mínima de 80% no domínio, auditoria de pacotes NuGet e subida do Compose |
+| `deploy.yml` | Push na `main` e execução manual | Build e testes, imagem Docker publicada no GHCR (`ghcr.io/gabrielmorais99/oficina-api`), `terraform apply` do cluster e do banco, aplicação dos manifestos de `k8s/` com a imagem do commit e teste de fumaça (health e login) |
+
+A `main` é protegida: só recebe código por pull request, com o check `testes` passando.
+
+O deploy cria um cluster kind dentro do runner a cada execução, o que demonstra o fluxo completo sem custo de nuvem. Para um ambiente permanente, os mesmos passos apontariam para um cluster gerenciado, com o state do Terraform num backend remoto e o kubeconfig em um secret do repositório.
+
 ## Arquitetura
 
 Um processo ASP.NET Core, um banco e quatro projetos. A API expõe as rotas. A camada de Aplicação coordena as ações da OS. O Domínio define as regras de estado, orçamento, documento, placa e estoque. A Infraestrutura mapeia os dados e implementa a persistência com EF Core e Npgsql. Os CRUDs simples usam o contexto na API e mantêm as validações nas entidades.

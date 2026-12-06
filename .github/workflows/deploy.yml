@@ -1,0 +1,131 @@
+name: Deploy
+
+# Roda a cada merge na main (ou manualmente): build, testes, imagem Docker no GHCR,
+# provisionamento do cluster e do banco com Terraform e aplicação dos manifestos em k8s/.
+# O cluster é um kind criado dentro do runner, então cada execução sobe o ambiente do zero
+# e termina com um teste de fumaça. Num provedor de nuvem, os mesmos passos apontariam para
+# um cluster permanente, com o state do Terraform num backend remoto.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  IMAGEM: ghcr.io/gabrielmorais99/oficina-api
+  KIND_VERSAO: v0.30.0
+
+jobs:
+  build-testes:
+    name: Build e testes
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: oficina
+          POSTGRES_PASSWORD: ci-somente-teste
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U oficina"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      OFICINA_TESTE_POSTGRES: Host=localhost;Port=5433;Database=postgres;Username=oficina;Password=ci-somente-teste
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        run: dotnet build Oficina.slnx -c Release
+      - name: Testes
+        run: dotnet test Oficina.slnx -c Release --no-build
+
+  imagem:
+    name: Imagem Docker
+    needs: build-testes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Build e push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: VERSAO=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGEM }}:${{ github.sha }}
+            ${{ env.IMAGEM }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Cluster, banco e aplicação
+    needs: imagem
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar kind
+        run: |
+          curl -fsSLo kind "https://kind.sigs.k8s.io/dl/${KIND_VERSAO}/kind-linux-amd64"
+          chmod +x kind && sudo mv kind /usr/local/bin/kind
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Provisionar cluster e banco (Terraform)
+        working-directory: infra
+        run: |
+          terraform init -input=false
+          terraform apply -auto-approve -input=false
+
+      - name: Carregar a imagem no cluster
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull "$IMAGEM:${{ github.sha }}"
+          kind load docker-image "$IMAGEM:${{ github.sha }}" --name oficina
+
+      - name: Aplicar manifestos
+        run: |
+          cd k8s
+          kubectl kustomize . | sed "s#${IMAGEM}:latest#${IMAGEM}:${{ github.sha }}#" | kubectl apply -f -
+          kubectl -n oficina rollout status deployment/oficina-api --timeout=300s
+          kubectl -n oficina get pods,svc,hpa
+
+      - name: Teste de fumaça
+        run: |
+          for tentativa in $(seq 1 30); do
+            if curl -fsS http://localhost:30080/health/ready; then echo; break; fi
+            sleep 2
+          done
+          senha="$(terraform -chdir=infra output -raw admin_senha)"
+          echo "::add-mask::$senha"
+          codigo=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:30080/api/auth/token \
+            -H 'Content-Type: application/json' -d "{\"usuario\":\"admin\",\"senha\":\"$senha\"}")
+          echo "Login: $codigo"
+          test "$codigo" = "200"
+
+      - name: Logs em caso de falha
+        if: failure()
+        run: |
+          kubectl -n oficina get events --sort-by=.lastTimestamp | tail -30 || true
+          kubectl -n oficina logs deployment/oficina-api --all-containers --tail=100 || true
