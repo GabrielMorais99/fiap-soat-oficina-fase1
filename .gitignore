@@ -9,3 +9,8 @@ artifacts/
 !.env.example
 
 k8s/secret.yaml
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+infra/oficina-config

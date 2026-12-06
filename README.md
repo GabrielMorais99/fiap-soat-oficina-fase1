@@ -60,9 +60,8 @@ Os manifestos ficam em `k8s/` e são aplicados com Kustomize:
 | `service.yaml` | NodePort 30080 |
 | `hpa.yaml` | HorizontalPodAutoscaler de 2 a 8 réplicas, alvo de 60% de CPU e 75% de memória |
 | `mailpit.yaml` | Caixa de e-mail falsa para os avisos de status |
-| `banco/postgres.yaml` | PostgreSQL em StatefulSet com volume persistente (aplicado pelo Terraform) |
 
-Com o cluster e o banco criados pelo Terraform, o deploy da aplicação é:
+O cluster, o metrics-server, o Secret e o PostgreSQL são criados pelo Terraform. Veja [infra/README.md](infra/README.md). Com eles no ar, o deploy da aplicação é:
 
 ```powershell
 kubectl apply -k k8s/
