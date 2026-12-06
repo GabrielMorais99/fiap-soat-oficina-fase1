@@ -21,7 +21,7 @@ concurrency:
 
 env:
   IMAGEM: ghcr.io/gabrielmorais99/oficina-api
-  KIND_VERSAO: v0.30.0
+  KIND_VERSAO: v0.33.0
 
 jobs:
   build-testes:
