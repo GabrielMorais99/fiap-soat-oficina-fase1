@@ -17,7 +17,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 ARG VERSAO=dev
 LABEL org.opencontainers.image.title="oficina-api" \
       org.opencontainers.image.description="API da oficina mecânica - FIAP SOAT" \
-      org.opencontainers.image.source="https://github.com/GabrielMorais99/fiap-soat-oficina-fase1" \
+      org.opencontainers.image.source="https://github.com/GabrielMorais99/fiap-soat-oficina" \
       org.opencontainers.image.version="${VERSAO}"
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     DOTNET_EnableDiagnostics=0 \
