@@ -1,0 +1,190 @@
+{
+  "info": {
+    "name": "Oficina API - Tech Challenge FIAP",
+    "description": "Fluxo completo da ordem de serviço. Rode as requisições na ordem: cada uma guarda os IDs nas variáveis da collection.\n\nVariáveis:\n- baseUrl: http://localhost:8080 (Compose) ou http://localhost:30080 (Kubernetes)\n- adminSenha: OFICINA_ADMIN_SENHA do .env, ou `terraform -chdir=infra output -raw admin_senha`\n- webhookSegredo: OFICINA_WEBHOOK_SEGREDO do .env, ou `terraform -chdir=infra output -raw webhook_segredo`",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "adminUsuario", "value": "admin" },
+    { "key": "adminSenha", "value": "" },
+    { "key": "webhookSegredo", "value": "" },
+    { "key": "token", "value": "" },
+    { "key": "servicoId", "value": "" },
+    { "key": "materialId", "value": "" },
+    { "key": "ordemId", "value": "" },
+    { "key": "codigoAcompanhamento", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Autenticação",
+      "item": [
+        {
+          "name": "Obter token",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/auth/token",
+            "body": { "mode": "raw", "raw": "{\n  \"usuario\": \"{{adminUsuario}}\",\n  \"senha\": \"{{adminSenha}}\"\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.collectionVariables.set('token', pm.response.json().accessToken);"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "2. Cadastros",
+      "item": [
+        {
+          "name": "Criar serviço",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/admin/servicos",
+            "body": { "mode": "raw", "raw": "{\n  \"nome\": \"Troca de óleo\",\n  \"preco\": 80\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('servicoId', pm.response.json().id);"
+          ] } }]
+        },
+        {
+          "name": "Criar peça",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/admin/materiais",
+            "body": { "mode": "raw", "raw": "{\n  \"nome\": \"Filtro de óleo\",\n  \"tipo\": \"Peca\",\n  \"preco\": 40\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('materialId', pm.response.json().id);"
+          ] } }]
+        },
+        {
+          "name": "Entrada de estoque",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/admin/materiais/{{materialId}}/ajustes-estoque",
+            "body": { "mode": "raw", "raw": "{\n  \"quantidade\": 10\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Ordem de serviço",
+      "item": [
+        {
+          "name": "Abrir OS (cliente, veículo, serviços e peças)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/admin/ordens",
+            "body": { "mode": "raw", "raw": "{\n  \"cliente\": { \"documento\": \"529.982.247-25\", \"nome\": \"Ana Souza\", \"email\": \"ana@exemplo.com\" },\n  \"veiculo\": { \"placa\": \"ABC1D23\", \"marca\": \"Fiat\", \"modelo\": \"Uno\", \"ano\": 2015 },\n  \"servicos\": [\"{{servicoId}}\"],\n  \"materiais\": [{ \"materialId\": \"{{materialId}}\", \"quantidade\": 1 }]\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('201', () => pm.response.to.have.status(201));",
+            "const corpo = pm.response.json();",
+            "pm.collectionVariables.set('ordemId', corpo.ordem.id);",
+            "pm.collectionVariables.set('codigoAcompanhamento', corpo.codigoAcompanhamento);"
+          ] } }]
+        },
+        {
+          "name": "Consultar status",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/ordens/{{ordemId}}/status" }
+        },
+        {
+          "name": "Fila de ordens",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/ordens?pagina=1&tamanho=20" }
+        },
+        {
+          "name": "Detalhar OS",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/ordens/{{ordemId}}" }
+        },
+        {
+          "name": "Iniciar diagnóstico",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/admin/ordens/{{ordemId}}/diagnostico" }
+        },
+        {
+          "name": "Emitir orçamento (usa serviços e peças da abertura)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/admin/ordens/{{ordemId}}/orcamentos",
+            "body": { "mode": "raw", "raw": "{}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Aprovação do orçamento",
+      "item": [
+        {
+          "name": "Cliente acompanha a OS",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [{ "key": "X-Codigo-Acompanhamento", "value": "{{codigoAcompanhamento}}" }],
+            "url": "{{baseUrl}}/api/acompanhar/{{ordemId}}"
+          }
+        },
+        {
+          "name": "Cliente aprova pelo link (alternativa ao webhook)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Codigo-Acompanhamento", "value": "{{codigoAcompanhamento}}" }
+            ],
+            "url": "{{baseUrl}}/api/acompanhar/{{ordemId}}/decisao",
+            "body": { "mode": "raw", "raw": "{\n  \"revisao\": 1,\n  \"aprovar\": true\n}" }
+          }
+        },
+        {
+          "name": "Webhook: sistema externo aprova",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Assinatura", "value": "{{assinatura}}" }
+            ],
+            "url": "{{baseUrl}}/api/webhooks/orcamentos",
+            "body": { "mode": "raw", "raw": "{\"ordemId\":\"{{ordemId}}\",\"revisao\":1,\"aprovado\":true,\"origem\":\"app\"}" }
+          },
+          "event": [{ "listen": "prerequest", "script": { "exec": [
+            "const corpo = pm.variables.replaceIn(pm.request.body.raw);",
+            "const assinatura = CryptoJS.HmacSHA256(corpo, pm.collectionVariables.get('webhookSegredo')).toString(CryptoJS.enc.Hex).toUpperCase();",
+            "pm.variables.set('assinatura', assinatura);"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "5. Execução e entrega",
+      "item": [
+        {
+          "name": "Finalizar",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/admin/ordens/{{ordemId}}/finalizacao" }
+        },
+        {
+          "name": "Entregar",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/admin/ordens/{{ordemId}}/entrega" }
+        },
+        {
+          "name": "Tempo médio de execução",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/indicadores/tempo-medio-execucao" }
+        }
+      ]
+    }
+  ]
+}

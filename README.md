@@ -2,6 +2,18 @@
 
 O projeto organiza o atendimento de uma oficina mecânica. A oficina recebe o veículo, faz o diagnóstico e disponibiliza um orçamento. O cliente acompanha a ordem e decide se autoriza o serviço. A oficina finaliza a execução, dá baixa no material reservado e registra a entrega.
 
+### Fase 2
+
+Com mais demanda e novas unidades, a aplicação precisava aguentar picos de ordens de serviço e ser publicada sem passos manuais. Nesta fase:
+
+- novas APIs: abertura de OS com cliente, veículo, serviços e peças; consulta de status; webhook de aprovação de orçamento; fila priorizada; aviso de status por e-mail;
+- banco versionado com migrations;
+- manifestos Kubernetes com autoescala horizontal (HPA) em `k8s/`;
+- cluster e banco provisionados com Terraform em `infra/`;
+- pipeline que testa, publica a imagem e faz o deploy a cada merge na `main`.
+
+Collection das APIs: [docs/api/oficina.postman_collection.json](docs/api/oficina.postman_collection.json). O Swagger em `/swagger` documenta as mesmas rotas.
+
 ## Rodar localmente
 
 Pré-requisito: Docker com Compose. Para rodar os testes na máquina, instale também o SDK do .NET 10.
@@ -92,6 +104,64 @@ O deploy cria um cluster kind dentro do runner a cada execução, o que demonstr
 
 ## Arquitetura
 
+### Componentes da aplicação
+
+```mermaid
+flowchart LR
+    admin[Atendente / admin] -->|JWT| api
+    cliente[Cliente] -->|código de acompanhamento| api
+    externo[Sistema externo<br/>app, WhatsApp] -->|webhook assinado HMAC| api
+    subgraph api[Oficina.Api]
+        rotas[Rotas REST + Swagger]
+    end
+    rotas --> aplicacao[Oficina.Aplicacao<br/>casos de uso de OS]
+    aplicacao --> dominio[Oficina.Dominio<br/>OS, orçamento, estoque, CPF/CNPJ, placa]
+    aplicacao -.porta IDadosOrdens.-> infra[Oficina.Infraestrutura]
+    aplicacao -.porta INotificadorStatus.-> infra
+    infra --> pg[(PostgreSQL)]
+    infra --> smtp[SMTP / Mailpit]
+```
+
+As setas pontilhadas são portas: a Aplicação define as interfaces e a Infraestrutura implementa. O Domínio não conhece EF Core, HTTP nem SMTP.
+
+### Infraestrutura provisionada
+
+```mermaid
+flowchart TB
+    tf[Terraform /infra] --> kind[Cluster kind]
+    tf --> ms[metrics-server]
+    tf --> sec[Secret oficina-segredos]
+    tf --> db[StatefulSet postgres + volume]
+    subgraph ns[Namespace oficina]
+        sec
+        db
+        dep[Deployment oficina-api<br/>2 a 8 réplicas]
+        hpa[HPA CPU 60% / memória 75%] --> dep
+        svc[Service NodePort 30080] --> dep
+        mail[Mailpit]
+        cm[ConfigMap] --> dep
+        sec --> dep
+        dep --> db
+        dep --> mail
+    end
+    ms --> hpa
+    usuario[localhost:30080] --> svc
+```
+
+### Fluxo de deploy
+
+```mermaid
+flowchart LR
+    pr[Pull request] --> val[validacao.yml<br/>testes, cobertura, auditoria]
+    val -->|merge na main| build[Build e testes]
+    build --> img[Imagem no GHCR<br/>tag do commit]
+    img --> tfa[terraform apply<br/>cluster e banco]
+    tfa --> k8s[kubectl apply -k k8s/<br/>initContainer aplica migrations]
+    k8s --> smoke[Teste de fumaça<br/>health e login]
+```
+
+### Camadas e banco
+
 Um processo ASP.NET Core, um banco e quatro projetos. A API expõe as rotas. A camada de Aplicação coordena as ações da OS. O Domínio define as regras de estado, orçamento, documento, placa e estoque. A Infraestrutura mapeia os dados e implementa a persistência com EF Core e Npgsql. Os CRUDs simples usam o contexto na API e mantêm as validações nas entidades.
 
 Escolhi PostgreSQL porque o modelo precisa de chaves estrangeiras, unicidade de documentos e placas e transações de estoque. Um único `SaveChanges` confirma a alteração da OS e dos materiais. A versão de cada registro impede sobrescritas concorrentes. A aprovação que perder a disputa pelo estoque retorna `409`, e suas alterações são revertidas. O orçamento versionado e o histórico ficam em `jsonb` dentro da OS porque são lidos juntos e não precisam de CRUD próprio.
@@ -103,6 +173,10 @@ Escolhi PostgreSQL porque o modelo precisa de chaves estrangeiras, unicidade de 
 | `src/Oficina.Dominio` | Agregados, cadastros, objetos de valor e transições |
 | `src/Oficina.Infraestrutura` | Modelo PostgreSQL e persistência |
 | `tests/Oficina.Tests` | Testes unitários e HTTP com PostgreSQL |
+| `k8s` | Manifestos Kubernetes (Kustomize) |
+| `infra` | Terraform do cluster, metrics-server, Secret e banco |
+| `.github/workflows` | Validação de PRs e pipeline de deploy |
+| `docs/api` | Collection Postman das APIs |
 | `docs/ddd` | Event Storming, diagramas e glossário |
 | `docs/evidencias` | Resultados da cobertura e da auditoria |
 
@@ -119,6 +193,8 @@ dotnet list Oficina.slnx package --vulnerable --include-transitive --format json
 
 Em Bash, configure a mesma variável com `export OFICINA_TESTE_POSTGRES='…'`. A cobertura mínima é verificada no assembly `Oficina.Dominio`.
 
+- [Collection das APIs](docs/api/oficina.postman_collection.json)
+- [Infraestrutura com Terraform](infra/README.md)
 - [Documentação DDD](docs/ddd/README.md)
 - [Evidências](docs/evidencias/README.md)
 - [Roteiro de apresentação](docs/roteiro-video.md)
